@@ -9,8 +9,9 @@ import type { AddressInfo } from 'node:net';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildHistory, type ArchivedVersion } from '../src/core/history';
-import { buildApiSite, URGENCES_ARCHIVE_PATH } from '../src/core/historyBuild';
+import { buildHistory, HISTORY_FIELDS, type ArchivedVersion, type HistoryIndex } from '../src/core/history';
+import { buildApiSite, extractSampleDocument, URGENCES_ARCHIVE_PATH } from '../src/core/historyBuild';
+import { buildContinuitySegments, renderLandingPage } from '../src/core/landingPage';
 import {
   buildHistoriqueReport,
   fetchUrgencesHistoriqueReport,
@@ -359,8 +360,77 @@ test('buildApiSite reads every archived version from git history', { skip: !hasG
   const sept = JSON.parse(readFileSync(join(out, 'api/v1/urgences/2026-09.json'), 'utf8'));
   assert.deepEqual(sept, BUILT.months[1]);
   assert.ok(existsSync(join(out, 'index.html')));
+  assert.ok(existsSync(join(out, 'assets/fonts/public-sans-latin.woff2')));
+  const landing = readFileSync(join(out, 'index.html'), 'utf8');
+  assert.match(landing, /<html lang="en">/);
+  assert.match(landing, /href="api\/v1\/index\.json"/);
+  assert.match(landing, /href="api\/v1\/urgences\/2026-08\.json"/);
+  assert.match(landing, /href="api\/v1\/urgences\/2026-09\.json"/);
   // Accented names survive: the archive's Latin-1 bytes are decoded as Latin-1.
   assert.ok(sept.facilities.some((f: { region: string }) => f.region === 'Montréal'));
+});
+
+test('renderLandingPage renders schema fields, real sample excerpt, gaps, caveats, and degrades cleanly when empty', () => {
+  const sampleDocument = extractSampleDocument(BUILT.months[1]);
+  assert.ok(sampleDocument, 'extracts real sample facility from latest month');
+  assert.equal(sampleDocument.facility.id, SJ);
+  assert.deepEqual(sampleDocument.facility.values, [16, 20, 0, 0, 53, 26, 7.07, 4.06]);
+
+  const html = renderLandingPage(BUILT.index, {
+    facilityCount: 118,
+    monthSizes: { '2026-08': 52000, '2026-09': 1420000 },
+    sampleDocument,
+  });
+  assert.match(html, /<html lang="en">/);
+  assert.match(html, /api\/v1\/urgences\/2026-08\.json/);
+  assert.match(html, /api\/v1\/urgences\/2026-09\.json/);
+  assert.match(html, /50\.8 KB/);
+  assert.match(html, /1\.35 MB/);
+  assert.match(html, /data-filter-status="complete"/);
+  assert.match(html, /data-filter-status="active"/);
+  assert.match(html, /https:\/\/www\.quebec\.ca\/SituationUrgences/);
+  assert.match(html, /1-snapshot excerpt from build/);
+  assert.match(html, /911/);
+  assert.match(html, /Info-Santé 811/);
+  assert.match(html, /Occupancy is not a wait time/);
+  for (const field of HISTORY_FIELDS) {
+    assert.ok(html.includes(`<code>${field}</code>`), `schema lists ${field}`);
+  }
+  assert.doesNotMatch(html, /\bNaN\b|\bundefined\b/);
+
+  const emptyIndex: HistoryIndex = {
+    schema: 1,
+    generatedAt: '2026-12-25T05:00:00.000Z',
+    archiveCommit: null,
+    datasets: {
+      urgences: {
+        source: 'https://example.test/file.csv',
+        snapshots: 0,
+        first: null,
+        last: null,
+        skippedVersions: 0,
+        gaps: [],
+        months: [],
+      },
+    },
+  };
+  const emptyHtml = renderLandingPage(emptyIndex);
+  assert.match(emptyHtml, /No hourly snapshots have been archived yet/);
+  assert.match(emptyHtml, /No monthly JSON documents have been published yet/);
+  assert.match(emptyHtml, /illustrative — no snapshots archived yet/);
+  assert.doesNotMatch(emptyHtml, /\b2026-11-11\b|\bNaN\b|\bundefined\b/);
+});
+
+test('buildContinuitySegments handles empty, single-snapshot, gap-free, and multi-gap archives', () => {
+  assert.deepEqual(buildContinuitySegments(null, null, []), []);
+  const single = buildContinuitySegments('2026-09-07T15:45', '2026-09-07T15:45', []);
+  assert.equal(single.length, 1);
+  assert.equal(single[0]!.widthPct, 100);
+
+  const segs = buildContinuitySegments('2026-08-31T15:45', '2026-09-08T15:45', BUILT.index.datasets.urgences.gaps ?? []);
+  assert.equal(segs.filter((s) => s.kind === 'gap').length, 2);
+  const sum = segs.reduce((acc, s) => acc + s.widthPct, 0);
+  assert.ok(Math.abs(sum - 100) < 0.2, `segments sum to ~100 (got ${sum})`);
 });
 
 test('buildApiSite reads versions that reached main through a merge', { skip: !hasGit }, () => {

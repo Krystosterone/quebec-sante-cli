@@ -4,9 +4,10 @@
  * that GitHub Pages serves. Run via scripts/build-api.ts.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { buildHistory, DEFAULT_HISTORY_API_URL, type ArchivedVersion, type HistoryIndex } from './history';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { buildHistory, DEFAULT_HISTORY_API_URL, type ArchivedVersion, type HistoryIndex, type UrgencesHistoryMonth } from './history';
+import { renderLandingPage, type LandingSampleDocument } from './landingPage';
 
 /** Path of the hourly ER CSV inside the archive (see scripts/archive-sources.sh). */
 export const URGENCES_ARCHIVE_PATH = 'archive/urgences/Releve_horaire_urgences_7jours_nbpers.csv';
@@ -54,40 +55,50 @@ export function* archivedVersions(repo: string, path = URGENCES_ARCHIVE_PATH): G
   }
 }
 
-const LANDING = (index: HistoryIndex) => `<!doctype html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MSSS urgences history API</title>
-<style>
-  :root { --bg: #fff; --fg: #1a1a1a; --muted: #5c5c5c; --code: #f3f3f3; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111; --fg: #eee; --muted: #aaa; --code: #222; } }
-  body { background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 16px; }
-  code { background: var(--code); padding: 0 .25em; border-radius: 3px; }
-  p.muted { color: var(--muted); }
-</style>
-</head>
-<body>
-<h1>MSSS urgences history API</h1>
-<p>Static JSON built from the hourly snapshots of the MSSS emergency-room file
-archived in <a href="https://github.com/Krystosterone/quebec-sante-cli/tree/main/archive">quebec-sante-cli/archive</a>.
-Used by <code>quebec-sante urgences-historique</code>.</p>
-<ul>
-  <li><a href="api/v1/index.json"><code>api/v1/index.json</code></a>: the months available</li>
-  <li><code>api/v1/urgences/YYYY-MM.json</code>: every snapshot of a month, per facility</li>
-</ul>
-<p>${index.datasets.urgences.snapshots} snapshots, ${index.datasets.urgences.first ?? 'none'} to
-${index.datasets.urgences.last ?? 'none'} (Québec local time).</p>
-<p class="muted">Data © Gouvernement du Québec (MSSS), via
-<a href="https://www.donneesquebec.ca/">Données Québec</a>. Built ${index.generatedAt}.</p>
-</body>
-</html>
-`;
+const FONTS_SOURCE_DIR = resolve(__dirname, '..', '..', 'assets', 'fonts');
+
+function copyStaticFonts(outDir: string): void {
+  if (!existsSync(FONTS_SOURCE_DIR)) return;
+  const dest = join(outDir, 'assets', 'fonts');
+  mkdirSync(dest, { recursive: true });
+  for (const file of readdirSync(FONTS_SOURCE_DIR)) {
+    if (file.endsWith('.woff2')) {
+      copyFileSync(join(FONTS_SOURCE_DIR, file), join(dest, file));
+    }
+  }
+}
+
+/** Pick one real reporting facility from the latest archived snapshot for the schema excerpt. */
+export function extractSampleDocument(month: UrgencesHistoryMonth | undefined): LandingSampleDocument | null {
+  if (!month || month.snapshots.length === 0) return null;
+  const lastIdx = month.snapshots.length - 1;
+  const snapshot = month.snapshots[lastIdx]!;
+  const reporting =
+    month.facilities.find((f) => f.id === '51222800' && f.values[lastIdx]?.some((v) => v !== null)) ??
+    month.facilities.find((f) => f.values[lastIdx]?.some((v) => v !== null)) ??
+    month.facilities.find((f) => f.values[lastIdx] !== null);
+  if (!reporting) return null;
+  const vals = reporting.values[lastIdx];
+  if (!vals) return null;
+  return {
+    month: month.month,
+    complete: month.complete,
+    source: month.source,
+    snapshot,
+    facility: {
+      id: reporting.id,
+      name: reporting.name,
+      establishment: reporting.establishment,
+      regionCode: reporting.regionCode,
+      region: reporting.region,
+      values: vals,
+    },
+  };
+}
 
 /**
- * Build the site into `outDir` (wiped first): `index.html`, `api/v1/index.json`
- * and one `api/v1/urgences/<YYYY-MM>.json` per month.
+ * Build the site into `outDir` (wiped first): `index.html`, `assets/fonts/*`,
+ * `api/v1/index.json` and one `api/v1/urgences/<YYYY-MM>.json` per month.
  */
 export function buildApiSite(
   repo: string,
@@ -103,11 +114,18 @@ export function buildApiSite(
   rmSync(outDir, { recursive: true, force: true });
   const api = join(outDir, 'api', 'v1');
   mkdirSync(join(api, 'urgences'), { recursive: true });
+  const monthSizes: Record<string, number> = {};
   for (const m of months) {
-    writeFileSync(join(api, 'urgences', `${m.month}.json`), JSON.stringify(m));
+    const json = JSON.stringify(m);
+    monthSizes[m.month] = Buffer.byteLength(json, 'utf8');
+    writeFileSync(join(api, 'urgences', `${m.month}.json`), json);
   }
+  const latestMonth = months.length ? months[months.length - 1] : undefined;
+  const facilityCount = latestMonth ? latestMonth.facilities.length : 0;
+  const sampleDocument = extractSampleDocument(latestMonth);
   writeFileSync(join(api, 'index.json'), JSON.stringify(index, null, 2));
-  writeFileSync(join(outDir, 'index.html'), LANDING(index));
+  copyStaticFonts(outDir);
+  writeFileSync(join(outDir, 'index.html'), renderLandingPage(index, { facilityCount, monthSizes, sampleDocument }));
   writeFileSync(join(outDir, '.nojekyll'), '');
   return index;
 }

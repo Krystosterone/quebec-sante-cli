@@ -10,8 +10,10 @@ on:
     branches: [main]
     paths:
       - 'archive/urgences/**'
+      - 'assets/fonts/**'
       - 'src/core/history.ts'
       - 'src/core/historyBuild.ts'
+      - 'src/core/landingPage.ts'
       - 'src/core/parse.ts'
       - 'scripts/build-api.ts'
       - 'package-lock.json'
