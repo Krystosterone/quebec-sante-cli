@@ -52,10 +52,9 @@ benchmark questions and the checks answers are graded against.
 | How is this ER doing this fiscal year, compared with last year? | [`urgences-cumulatif.md`](.agents/skills/quebec-sante/references/urgences-cumulatif.md) | `urgences-cumulatif` |
 | How long are surgery waitlists? | [`chirurgies.md`](.agents/skills/quebec-sante/references/chirurgies.md) | `chirurgies` |
 
-Tools that follow the Agent Skills standard (Pi, Codex) discover
-`.agents/skills/` once the project is trusted. For Hermes, run
-`hermes skills trust <repo>`. There's nothing to copy or symlink. The skill
-calls the `quebec-sante` binary, so [install and link it](#install--link) first.
+Agents that follow the Agent Skills standard discover `.agents/skills/` once you
+trust the project. There's nothing to copy or symlink. The skill calls the
+`quebec-sante` binary, so [install and link it](#install--link) first.
 
 ### CLI
 
