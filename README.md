@@ -2,11 +2,12 @@
 
 [![CI](https://github.com/Krystosterone/quebec-sante-cli/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Krystosterone/quebec-sante-cli/actions/workflows/ci.yml?query=branch%3Amain)
 
-Québec health-services open data, built for AI agents. An agent skill answers
-questions like *"is Sainte-Justine's ER more crowded than usual tonight?"* or
-*"which clinics near Ahuntsic offer evening appointments?"*. Behind it, a
-deterministic CLI returns the Ministère de la Santé et des Services sociaux
-(MSSS) open-data numbers as JSON.
+Québec ER, clinic and surgery-waitlist open data for AI agents: an agent skill on a deterministic JSON CLI.
+
+The skill answers questions like *"is Sainte-Justine's ER more crowded than
+usual tonight?"* or *"which clinics near Ahuntsic offer evening appointments?"*.
+Behind it, a deterministic CLI returns the Ministère de la Santé et des Services
+sociaux (MSSS) open-data numbers as JSON.
 
 - **The CLI states facts:** MSSS's numbers verbatim, plus objective metrics
   explicitly labelled `DERIVED`. It ranks and recommends nothing.
@@ -14,7 +15,23 @@ deterministic CLI returns the Ministère de la Santé et des Services sociaux
   how to word it for a person. It never predicts a wait, and it puts
   emergencies (911, 811) first.
 
-## For agents
+## Install & link
+
+Node ≥ 18.
+
+```bash
+git clone --filter=blob:none https://github.com/Krystosterone/quebec-sante-cli.git
+cd quebec-sante-cli
+npm install
+npm run build
+npm link                 # puts `quebec-sante` on PATH; undo: npm unlink -g quebec-sante-cli
+quebec-sante --version
+```
+
+`--filter=blob:none` skips the old versions of the archived data; git fetches
+them on demand. Without linking, run `node dist/cli.js` from the repo root.
+
+## Usage
 
 ### The skill
 
@@ -29,7 +46,7 @@ benchmark questions and the checks answers are graded against.
 
 | The question | Module | Command it runs |
 |--------------|--------|-----------------|
-| How busy is this ER or region? How do ERs compare? When is it usually calmer? Is it worse than usual? | [`urgences.md`](.agents/skills/quebec-sante/references/urgences.md) | `urgences`, `urgences-historique` |
+| How busy is this ER or region? How do ERs compare? When is it usually calmer? Is it worse than usual? | [`urgences.md`](.agents/skills/quebec-sante/references/urgences.md) | `urgences`, `urgences --baseline`, `urgences-historique` |
 | How do Sainte-Justine and the Montreal Children's compare right now? | [`urgences-children.md`](.agents/skills/quebec-sante/references/urgences-children.md) | `urgences --id 51222800,51223279` |
 | Which clinics near me usually offer appointments, and when? | [`cliniques.md`](.agents/skills/quebec-sante/references/cliniques.md) | `cliniques` |
 | How is this ER doing this fiscal year, compared with last year? | [`urgences-cumulatif.md`](.agents/skills/quebec-sante/references/urgences-cumulatif.md) | `urgences-cumulatif` |
@@ -38,37 +55,9 @@ benchmark questions and the checks answers are graded against.
 Tools that follow the Agent Skills standard (Pi, Codex) discover
 `.agents/skills/` once the project is trusted. For Hermes, run
 `hermes skills trust <repo>`. There's nothing to copy or symlink. The skill
-calls the `quebec-sante` binary, so install and link it first (below).
+calls the `quebec-sante` binary, so [install and link it](#install--link) first.
 
-### Calling the CLI
-
-- **Always pass `--json`.** Tables are for humans.
-- **Identify hospitals by `id`**, the MSSS permit number. It's stable; names
-  aren't.
-- **`--region`** takes an RSS code, a name or an alias (`06`, `montreal`,
-  `mtl`) and means the same region in every command.
-  `quebec-sante regions --json` lists every accepted spelling.
-- **Freshness:** `dataDate` is MSSS's own update time; `cached` and
-  `cacheAgeMinutes` describe the local cache. `--refresh` forces a fetch.
-- **`null` means not published.** It never means zero. In `urgences`,
-  `available: false` means the hospital isn't reporting right now.
-- **Exit codes:** `0` ok · `1` network or HTTP error · `2` bad usage, or MSSS
-  changed its file format.
-
-## Install & link
-
-Node ≥ 18.
-
-```bash
-npm install
-npm run build
-npm link                 # puts `quebec-sante` on PATH; undo: npm unlink -g quebec-sante-cli
-quebec-sante --version
-```
-
-Without linking, run `node dist/cli.js` from the repo root.
-
-## CLI
+### CLI
 
 `quebec-sante <command> --help` lists every option.
 
@@ -93,6 +82,21 @@ Results are cached in `~/.cache/quebec-sante` (override with
 `QUEBEC_SANTE_CACHE_DIR`). The cache lasts 30 minutes for the hourly data and
 24 hours for the rest.
 
+When an agent or a script calls the CLI:
+
+- **Always pass `--json`.** Tables are for humans.
+- **Identify hospitals by `id`**, the MSSS permit number. It's stable; names
+  aren't.
+- **`--region`** takes an RSS code, a name or an alias (`06`, `montreal`,
+  `mtl`) and means the same region in every command.
+  `quebec-sante regions --json` lists every accepted spelling.
+- **Freshness:** `dataDate` is MSSS's own update time; `cached` and
+  `cacheAgeMinutes` describe the local cache. `--refresh` forces a fetch.
+- **`null` means not published.** It never means zero. In `urgences`,
+  `available: false` means the hospital isn't reporting right now.
+- **Exit codes:** `0` ok · `1` network or HTTP error · `2` bad usage, or MSSS
+  changed its file format.
+
 ## Data archive and history API
 
 MSSS overwrites the hourly ER file every hour. A job running from cron on a
@@ -102,18 +106,33 @@ maintainer's computer commits each new version, byte for byte, to
 refuses GitHub's runners. Each data push then rebuilds a static JSON history
 API on GitHub Pages, which `urgences-historique` reads.
 
+The history starts in February 2023 and has gaps, which the API index lists. To
+read it without the CLI, start at the
+[API reference page](https://krystosterone.github.io/quebec-sante-cli/) or the
+index:
+
+```bash
+curl https://krystosterone.github.io/quebec-sante-cli/api/v1/index.json
+```
+
 - What's archived and how to read old versions: [`archive/README.md`](archive/README.md).
 - Setup, credentials and operations: [`docs/archive-job.md`](docs/archive-job.md).
 - The bot commits to `main` up to every hour, so run `git pull --rebase` before
-  pushing. To clone without the data history, use
-  `git clone --filter=blob:none`.
+  pushing.
 
 ## Contributing
+
+Ask questions and report problems in the
+[issues](https://github.com/Krystosterone/quebec-sante-cli/issues). Pull
+requests are welcome from anyone. Don't edit data files under `archive/`: they
+must stay byte for byte as MSSS served them.
 
 Build, test and repo conventions for coding agents and humans are in
 [`AGENTS.md`](AGENTS.md). CI ([`ci.yml`](.github/workflows/ci.yml)) runs the
 tests on Node 18–24 and lints the shell scripts and workflows on every
 pull request.
 
-The code is MIT-licensed. The data is © Gouvernement du Québec (MSSS),
+## License
+
+The code is [MIT](LICENSE) © Krystian Czesak. The data is © Gouvernement du Québec (MSSS),
 published on [Données Québec](https://www.donneesquebec.ca/).
