@@ -533,7 +533,7 @@ export type ChirurgieSpecialtyKey = (typeof CHIRURGIE_SPECIALTIES)[number]['key'
 
 /**
  * Wait-time bands (time since the surgeon's decision to operate), in order.
- * `label` is the `Delais_d'attente` value exactly as published.
+ * `label` is the `Delais_d_attente` value exactly as published.
  */
 export const CHIRURGIE_WAIT_BANDS = [
   { key: 'under6m', label: '0 à 6 mois' },

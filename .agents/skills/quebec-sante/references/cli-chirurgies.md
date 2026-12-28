@@ -41,10 +41,16 @@ matches nothing is **not** an error: `regions` comes back empty.
 
 - Canonical URL: `https://msss.gouv.qc.ca/professionnels/statistiques/documents/chirurgie/Chirurgie_ListeAttente.csv`
 - Dataset page: [Chirurgies — Portrait de la liste d'attente](https://www.donneesquebec.ca/recherche/dataset/chirurgies-portrait-de-la-liste-d-attente)
-- Encoding: UTF-8 **with BOM**, comma-separated, CRLF.
-- Shape: one row per (`PeriodeAttente` × `Delais_d'attente` × `Region`), with one
+- Encoding: UTF-8 **with BOM**, semicolon-separated, CRLF. The CLI also reads
+  the format before 2026-12-01 (comma-separated, `Delais_d'attente`).
+- Shape: one row per (`PeriodeAttente` × `Delais_d_attente` × `Region`), with one
   count column per specialty plus `Total`. History starts at `1920-P12`
   (February 2020).
+- Revisions: MSSS can restate past periods. The 2026-12-01 file moved patients
+  between `chirurgie_generale` and `autres` in past periods (totals unchanged)
+  and publishes `0` where earlier files left a cell blank. Don't compare
+  specialty figures saved from an older file with a new one; query both periods
+  again.
 - Cadence: once per **fiscal period**, 13 per year (April → March).
   `2627-P04` = period 4 of fiscal year 2026-2027.
 

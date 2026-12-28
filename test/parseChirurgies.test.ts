@@ -9,6 +9,10 @@ import { CHIRURGIE_SPECIALTIES } from '../src/core/types';
 // from P02-P04 in the source, and P02 has no "Plus d'1 an" row for RSS09.
 const RAW = readFileSync('test/fixtures/Chirurgie_ListeAttente.csv', 'utf8');
 
+// The file MSSS published on 2026-12-01, sliced to 2627-P07 and P08: `;`
+// instead of `,`, and `Delais_d_attente` instead of `Delais_d'attente`.
+const RAW_2026_12 = readFileSync('test/fixtures/Chirurgie_ListeAttente_2026-12.csv', 'utf8');
+
 test('BOM + CRLF fixture parses to rows with all four periods, newest first', () => {
   assert.equal(RAW.charCodeAt(0), 0xfeff, 'fixture keeps the real BOM');
   const { rows, periods } = parseChirurgies(RAW);
@@ -23,6 +27,20 @@ test('a known row maps verbatim (accented band label decoded)', () => {
   assert.equal(r.counts.chirurgie_orthopedique, 4374);
   assert.equal(r.counts.ophtalmologie, 7169);
   assert.equal(r.total, 28454);
+});
+
+test('the semicolon-separated format (since 2026-12-01) parses', () => {
+  const { rows, periods } = parseChirurgies(RAW_2026_12);
+  assert.equal(rows.length, 88);
+  assert.deepEqual(periods, ['2627-P08', '2627-P07']);
+  const r = rows.find((x) => x.period === '2627-P08' && x.regionCode === 'RSS06' && x.band === 'under6m')!;
+  assert.equal(r.counts.chirurgie_orthopedique, 4368);
+  assert.equal(r.counts.autres, 1978);
+  assert.equal(r.total, 27767);
+});
+
+test('the separator does not change what is parsed', () => {
+  assert.deepEqual(parseChirurgies(RAW.replaceAll(',', ';')), parseChirurgies(RAW));
 });
 
 test('blank cells map to null, not 0', () => {

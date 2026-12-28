@@ -5,13 +5,13 @@ import { ParseError } from './errors';
 
 /**
  * Columns as published in `Chirurgie_ListeAttente.csv` (verified live
- * 2026-11-04). The 2021 methodology PDF names some of them differently
- * (`Periode`, `Delais_d_attente`, `Total_general`); those spellings are
- * accepted as aliases so the parse survives a rename back to the documented names.
+ * 2026-12-28). `Delais_d'attente` is the spelling before the 2026-12-01 file;
+ * `Periode` and `Total_general` are the 2021 methodology PDF's. The parser
+ * accepts them all, so it survives a rename back.
  */
 const COLUMN_ALIASES = {
   period: ['PeriodeAttente', 'Periode'],
-  band: ["Delais_d'attente", 'Delais_d_attente'],
+  band: ['Delais_d_attente', "Delais_d'attente"],
   region: ['Region'],
   total: ['Total', 'Total_general'],
 } as const;
@@ -39,6 +39,11 @@ function bandKey(label: string): ChirurgieWaitBandKey | null {
   return CHIRURGIE_WAIT_BANDS.find((b) => norm(b.label) === want)?.key ?? null;
 }
 
+/** The header's separator: `;` since the 2026-12-01 file, `,` before it. */
+function delimiterOf(csv: string): ';' | ',' {
+  return csv.split('\n', 1)[0]!.includes(';') ? ';' : ',';
+}
+
 function pickColumn(headers: Set<string>, names: readonly string[]): string | null {
   return names.find((n) => headers.has(n)) ?? null;
 }
@@ -56,6 +61,7 @@ export function parseChirurgies(csv: string): { rows: ChirurgieRow[]; periods: s
   try {
     raw = parseCsv(csv, {
       columns: (header: string[]) => header.map((h) => h.trim()),
+      delimiter: delimiterOf(csv),
       skip_empty_lines: true,
       trim: true,
       bom: true,
