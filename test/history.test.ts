@@ -430,7 +430,29 @@ test('buildContinuitySegments handles empty, single-snapshot, gap-free, and mult
   const segs = buildContinuitySegments('2026-08-31T15:45', '2026-09-08T15:45', BUILT.index.datasets.urgences.gaps ?? []);
   assert.equal(segs.filter((s) => s.kind === 'gap').length, 2);
   const sum = segs.reduce((acc, s) => acc + s.widthPct, 0);
-  assert.ok(Math.abs(sum - 100) < 0.2, `segments sum to ~100 (got ${sum})`);
+  assert.ok(Math.abs(sum - 100) < 1e-6, `segments sum to 100 (got ${sum})`);
+});
+
+test('buildContinuitySegments keeps true dates when many short gaps follow a long one', () => {
+  // 100 days: a 40-day gap from day 10, then a nightly 8 h gap from day 60 on.
+  const at = (hours: number) => new Date(Date.UTC(2026, 0, 1) + hours * 3_600_000).toISOString().slice(0, 16);
+  const gap = (from: number, hours: number) => ({ from: at(from), to: at(from + hours), hours });
+  const nightly = Array.from({ length: 39 }, (_, i) => gap((60 + i) * 24, 8));
+  const segs = buildContinuitySegments(at(0), at(2400), [gap(240, 960), ...nightly]);
+
+  const close = (got: number, want: number) => assert.ok(Math.abs(got - want) < 1e-6, `${got} is not ${want}`);
+  const gaps = segs.filter((s) => s.kind === 'gap');
+  assert.equal(gaps.length, 40);
+  close(gaps[0]!.leftPct, 10);
+  close(gaps[0]!.widthPct, 40);
+  close(gaps[1]!.leftPct, 60);
+  close(gaps[1]!.widthPct, 100 / 300);
+  let cursor = 0;
+  for (const s of segs) {
+    close(s.leftPct, cursor);
+    cursor += s.widthPct;
+  }
+  close(cursor, 100);
 });
 
 test('buildApiSite reads versions that reached main through a merge', { skip: !hasGit }, () => {

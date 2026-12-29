@@ -137,13 +137,14 @@ export interface TimelineSegment {
   from: string;
   to: string;
   hours: number;
+  leftPct: number;
   widthPct: number;
 }
 
 /**
- * Turn `[first, last]` and recorded `gaps` into proportional horizontal segments
- * summing to 100%, with tiny non-zero gaps given a readable minimum visual width
- * while keeping large gaps proportional.
+ * Turn `[first, last]` and recorded `gaps` into horizontal segments at true time
+ * scale, the same scale as the year ticks. No segment gets a minimum width: many
+ * short gaps would add up and shift every date after them.
  */
 export function buildContinuitySegments(
   first: string | null,
@@ -153,39 +154,33 @@ export function buildContinuitySegments(
   if (!first || !last) return [];
   const totalHours = hoursBetween(first, last);
   if (!(totalHours > 0)) {
-    return [{ kind: 'covered', from: first, to: last, hours: 0, widthPct: 100 }];
+    return [{ kind: 'covered', from: first, to: last, hours: 0, leftPct: 0, widthPct: 100 }];
   }
 
   const ordered = [...gaps]
     .filter((g) => g.from >= first && g.to <= last && g.to > g.from)
     .sort((a, b) => a.from.localeCompare(b.from));
 
-  const raw: Array<{ kind: 'covered' | 'gap'; from: string; to: string; hours: number }> = [];
+  const segments: TimelineSegment[] = [];
+  const push = (kind: TimelineSegment['kind'], from: string, to: string) => {
+    const hours = hoursBetween(from, to);
+    segments.push({
+      kind,
+      from,
+      to,
+      hours,
+      leftPct: (hoursBetween(first, from) / totalHours) * 100,
+      widthPct: (hours / totalHours) * 100,
+    });
+  };
   let cursor = first;
   for (const g of ordered) {
-    if (g.from > cursor) {
-      raw.push({ kind: 'covered', from: cursor, to: g.from, hours: Math.max(0, hoursBetween(cursor, g.from)) });
-    }
-    raw.push({ kind: 'gap', from: g.from, to: g.to, hours: g.hours });
+    if (g.from > cursor) push('covered', cursor, g.from);
+    push('gap', g.from, g.to);
     if (g.to > cursor) cursor = g.to;
   }
-  if (last > cursor) {
-    raw.push({ kind: 'covered', from: cursor, to: last, hours: Math.max(0, hoursBetween(cursor, last)) });
-  }
-
-  // Ensure every recorded gap > 6 h stays visible (at least 0.45% width) without
-  // distorting multi-month spans.
-  const minGapPct = 0.45;
-  const pcts = raw.map((seg) => {
-    const natural = (seg.hours / totalHours) * 100;
-    return seg.kind === 'gap' ? Math.max(natural, minGapPct) : natural;
-  });
-  const sum = pcts.reduce((a, b) => a + b, 0) || 1;
-
-  return raw.map((seg, i) => ({
-    ...seg,
-    widthPct: Math.round((pcts[i]! / sum) * 10000) / 100,
-  }));
+  if (last > cursor) push('covered', cursor, last);
+  return segments;
 }
 
 function buildYearTicks(first: string | null, last: string | null): Array<{ label: string; leftPct: number }> {
@@ -1945,24 +1940,30 @@ function renderContinuityPlate(
   const longestGap = gaps.reduce<HistoryGap | null>((best, g) => (!best || g.hours > best.hours ? g : best), null);
   const rangeLabel = `${formatDateOnly(first)} → ${formatDateOnly(last)}`;
 
-  const rawWidths = segments.map((seg) => Math.max(seg.kind === 'gap' ? 4 : 2.5, seg.widthPct * 10));
-  const rawSum = rawWidths.reduce((a, b) => a + b, 0) || 1;
-  let xCursor = 0;
+  // A gap too narrow to see at true scale also gets a fixed-width mark on the top
+  // edge. The mark is short, so a run of nightly gaps doesn't hide the data
+  // archived between them.
+  const minHatchedPct = 0.4;
+  const isShortGap = (seg: TimelineSegment) => seg.kind === 'gap' && seg.widthPct < minHatchedPct;
   const rects = segments
-    .map((seg, i) => {
-      const w = i === segments.length - 1 ? Math.max(0.5, 1000 - xCursor) : (rawWidths[i]! / rawSum) * 1000;
-      const x = xCursor;
-      xCursor += w;
-      const title =
-        seg.kind === 'gap'
-          ? `Gap: ${formatStamp(seg.from)} to ${formatStamp(seg.to)} (${formatDurationHours(seg.hours)})`
-          : `Archived snapshots: ${formatStamp(seg.from)} to ${formatStamp(seg.to)}`;
-      if (seg.kind === 'gap') {
-        return `<g><title>${escapeHtml(title)}</title><rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="24" fill="var(--status-gap-bg)"/><rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="24" fill="url(#gap-hatch)" stroke="var(--status-gap-border)" stroke-width="1"/></g>`;
+    .map((seg) => {
+      const box = `x="${(seg.leftPct * 10).toFixed(2)}" y="0" width="${(seg.widthPct * 10).toFixed(2)}" height="24"`;
+      if (seg.kind === 'covered') {
+        const title = `Archived snapshots: ${formatStamp(seg.from)} to ${formatStamp(seg.to)}`;
+        return `<rect ${box} fill="var(--accent)"><title>${escapeHtml(title)}</title></rect>`;
       }
-      return `<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="24" fill="var(--accent)"><title>${escapeHtml(title)}</title></rect>`;
+      const title = `<title>${escapeHtml(`Gap: ${formatStamp(seg.from)} to ${formatStamp(seg.to)} (${formatDurationHours(seg.hours)})`)}</title>`;
+      if (isShortGap(seg)) {
+        const mid = ((seg.leftPct + seg.widthPct / 2) * 10).toFixed(2);
+        return `<g class="gap-short">${title}<rect ${box} fill="var(--status-gap-bg)"/><line x1="${mid}" y1="0" x2="${mid}" y2="8" stroke="var(--status-gap-bg)" stroke-width="2" vector-effect="non-scaling-stroke"/></g>`;
+      }
+      return `<g class="gap-long">${title}<rect ${box} fill="var(--status-gap-bg)"/><rect ${box} fill="url(#gap-hatch)" stroke="var(--status-gap-border)" stroke-width="1"/></g>`;
     })
     .join('');
+  const shortGapLegend = segments.some(isShortGap)
+    ? `
+    <span class="legend-item"><svg class="swatch-svg" viewBox="0 0 16 11" aria-hidden="true"><rect width="16" height="11" rx="2" fill="var(--accent)"/><line x1="8" y1="0" x2="8" y2="5" stroke="var(--status-gap-bg)" stroke-width="2"/></svg>Short gap (mark not to scale)</span>`
+    : '';
 
   const tickHtml = ticks
     .map((t, i) => {
@@ -2001,7 +2002,7 @@ function renderContinuityPlate(
         <line x1="0" y1="0" x2="0" y2="8" stroke="var(--status-gap-hatch)" stroke-width="3"/>
       </pattern>
     </defs>
-    <rect x="0" y="0" width="1000" height="24" fill="var(--surface-subtle)"/>
+    <rect x="0" y="0" width="1000" height="24" fill="var(--accent)"/>
     ${rects}
     ${tickNotches}
     <rect x="0.5" y="0.5" width="999" height="23" fill="none" stroke="var(--border-strong)" stroke-width="1" vector-effect="non-scaling-stroke"/>
@@ -2009,7 +2010,7 @@ function renderContinuityPlate(
   <div class="continuity-ticks" aria-hidden="true">${tickHtml}</div>
   <div class="continuity-legend">
     <span class="legend-item"><svg class="swatch-svg" viewBox="0 0 16 11" aria-hidden="true"><rect width="16" height="11" rx="2" fill="var(--accent)"/></svg>Archived hourly snapshots</span>
-    <span class="legend-item"><svg class="swatch-svg" viewBox="0 0 16 11" aria-hidden="true"><rect x="0.5" y="0.5" width="15" height="10" rx="1.5" fill="var(--status-gap-bg)" stroke="var(--status-gap-border)"/><rect x="1" y="1" width="14" height="9" rx="1" fill="url(#gap-hatch)"/></svg>Gap over ${GAP_HOURS} h (nothing archived)</span>
+    <span class="legend-item"><svg class="swatch-svg" viewBox="0 0 16 11" aria-hidden="true"><rect x="0.5" y="0.5" width="15" height="10" rx="1.5" fill="var(--status-gap-bg)" stroke="var(--status-gap-border)"/><rect x="1" y="1" width="14" height="9" rx="1" fill="url(#gap-hatch)"/></svg>Gap over ${GAP_HOURS} h (nothing archived)</span>${shortGapLegend}
   </div>
   <figcaption class="plate-caption">${escapeHtml(gapNote)} A gap means nothing was archived during that span; the archive cannot distinguish a missed fetch from a skipped MSSS publication.</figcaption>
 </figure>`;
