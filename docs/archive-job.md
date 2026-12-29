@@ -184,8 +184,10 @@ adds to it. A backfill still can, so `urgences-historique` keeps a cached
 complete month only while it matches the index entry (snapshot count, first,
 last). `index.json` also lists every gap over 6 h (`datasets.urgences.gaps`);
 see [Gaps](#gaps). `pages.yml` runs on pushes to `main` that change
-`archive/urgences/` or the builder, and on manual runs. A failed deploy is
-retried by the next data push, within the hour.
+`archive/urgences/` or the builder, and on manual runs. A run
+tries the deploy up to three times, because GitHub often fails the first one
+for a moment; the run fails only if all three do. The next data push, within
+the hour, then deploys again.
 
 To build and query it locally:
 
