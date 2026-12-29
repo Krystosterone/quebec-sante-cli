@@ -32,10 +32,10 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40 # three deploy attempts of at most 10 min each, plus waits
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy3.outputs.page_url || steps.deploy2.outputs.page_url || steps.deploy1.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -51,5 +51,26 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
-      - id: deploy
+      # GitHub can take up to a minute to list a new artifact, and deploy-pages
+      # looks only once (actions/deploy-pages#451). Retry here, so that only a
+      # lasting failure fails the run and sends an email. Don't re-upload: two
+      # artifacts with the same name also make deploy-pages fail.
+      - id: deploy1
+        name: Deploy (attempt 1)
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+      - name: Wait before attempt 2
+        if: steps.deploy1.outcome == 'failure'
+        run: sleep 60
+      - id: deploy2
+        name: Deploy (attempt 2)
+        if: steps.deploy1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+      - name: Wait before attempt 3
+        if: steps.deploy2.outcome == 'failure'
+        run: sleep 180
+      - id: deploy3
+        name: Deploy (attempt 3)
+        if: steps.deploy2.outcome == 'failure'
         uses: actions/deploy-pages@v5
